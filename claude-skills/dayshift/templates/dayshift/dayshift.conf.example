@@ -1,0 +1,50 @@
+# dayshift/dayshift.conf — the ONLY repo-specific Day Shift file.
+# Sourced by run.sh. /dayshift init writes it for you; edit freely after.
+# The values below are an EXAMPLE (a Django + Celery repo). Replace them.
+
+# ---- Where work lands ---------------------------------------------------------
+BASE_BRANCH=""              # "" = auto (origin/HEAD, then main, then master)
+BRANCH_PREFIX="dayshift/"   # each task → <prefix><queue-file-name>, e.g. dayshift/03-export-csv
+
+# worktree: each task runs in its own git worktree next to the repo
+#           (<repo>-dayshift/<task>), so you can keep working in your checkout.
+# checkout: tasks run in this checkout (needs a clean tree, and you can't use
+#           the checkout while it runs). Use this when the gates depend on
+#           services bound to this directory (e.g. docker-compose bind mounts).
+ISOLATION="worktree"
+# Runs inside each new worktree before the agent starts (deps aren't shared).
+# Examples: "pnpm install --frozen-lockfile"  |  "ln -s ../django-backend/venv venv"
+WORKTREE_SETUP=""
+
+# ---- Caps (the point of Day Shift) ---------------------------------------------
+MAX_TASKS=5          # hard ceiling for --tasks N. Raise it on purpose, not by habit.
+TASK_BUDGET=4        # USD per task (passed to claude --max-budget-usd)
+RUN_BUDGET=""        # USD for the whole run; "" = tasks × TASK_BUDGET. --budget overrides.
+TASK_TIMEOUT=2400    # seconds per task (wall clock)
+TASK_MAX_TURNS=150
+MODEL="sonnet"       # "opus" for hard tasks (much pricier); --model overrides per run
+QUOTA_CEILING=0.7    # stop once the 5h subscription window is 70% used; "" disables
+STOP_ON_FAIL=1       # 1 = stop the run at the first task that doesn't finish cleanly
+REVIEW_DEPTH="quick" # review-crew depth: quick | standard | deep
+
+# ---- The repo's contract -------------------------------------------------------
+CONVENTIONS_DOC="CLAUDE.md"
+
+# GATES: commands that MUST pass before any commit, ONE PER LINE, in order.
+GATES="bash core/tests/checks/run_all.sh
+./venv/bin/python core/tests/run_all_tests.py -j 4 --continue-on-failure"
+
+# ALLOW_EXTRA: commands the agent needs, comma-separated, in Bash(prefix *) form.
+# The base list already covers git add/commit/diff/log, reads, grep/ls/cat, and
+# curl to localhost.
+ALLOW_EXTRA="Bash(./venv/bin/python *),Bash(bash core/tests/checks/*),Bash(pnpm *),Bash(npx *)"
+
+# DENY_EXTRA: THE SAFETY LIST. Everything destructive in THIS repo. The base list
+# already blocks push, every branch/history move, gh, rm, sudo, and docker
+# down/volume/prune/exec. DENY always wins over ALLOW.
+DENY_EXTRA="Bash(*reset_db*),Bash(*manage.py flush*),Bash(*migrate* zero*),Bash(*manage.py sqlflush*),Bash(*manage.py dbshell*),Bash(*manage.py shell*),Bash(*loaddata*),Bash(*dumpdata*),Bash(dropdb*),Bash(createdb*),Bash(psql*),Bash(*DROP *),Bash(*TRUNCATE *),Bash(*DELETE FROM*)"
+
+# Worker/queue services to restart so they pick up new code before the gates
+# (space-separated; "" if none). Only meaningful in checkout mode, because
+# containers mount this checkout and not the worktrees.
+DOCKER_RESTART_SERVICES=""
