@@ -3,7 +3,7 @@ name: review-crew
 description: Run a panel of reviewers over a slice of work — a local diff or a GitHub PR by link — one general code reviewer, then a chosen subset of specialists (test, code, database, security, design/UI, infra) in parallel, then an intent advocate — adversarially verify every finding, fix what survives (local mode), and run the project's gates. Use when the user asks to "review this slice", "run the crew", "review before I commit", "review this PR", pastes a GitHub PR link, or runs /review-crew. Runs in parallel on Claude Code and sequentially on Cursor. Not a linter and not a bug hunt on its own; it is the gate a slice of work passes through before a human reads it.
 metadata:
   author: Nelson Boralli Neto
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Review Crew
@@ -103,21 +103,32 @@ exactly this the first time this skill ran.
 So before spawning anything:
 
 ```bash
+# 1. Untracked files inside the slice, listed BEFORE the staging dir exists.
+#    <paths> is the scope's paths: the path from $ARGUMENTS, or `.` for
+#    working-tree scope. Skip this for a range or staged-only scope.
+git -C <repo> ls-files -z --others --exclude-standard -- <paths> > <repo>/.git/REVIEW_CREW_ITA
+xargs -0 -r git -C <repo> add -N -- < <repo>/.git/REVIEW_CREW_ITA   # so they appear in the diff
+
+# 2. Stage the run.
 mkdir -p <repo>/.review-crew-run/personas
 cp <skill-dir>/personas/*.md <repo>/.review-crew-run/personas/
-git -C <repo> add -N .            # so untracked files appear in the diff
-git -C <repo> diff -- . ':(exclude).review-crew-run' > <repo>/.review-crew-run/slice.diff
+git -C <repo> diff -- <paths> > <repo>/.review-crew-run/slice.diff
 ```
 
 Use `git add -N` deliberately: a new file is invisible to `git diff` until git
 knows it is intended, and a review that silently skips every added file is worse
 than no review.
 
-Exclude `.review-crew-run` from that diff just as deliberately. `git add -N .`
-marks the staging directory intent-to-add too, so without the pathspec the nine
-persona briefs land in the diff and every reviewer reads its own instructions as
-part of the code under review — which is both noise and a way to confuse a
-reviewer about what it is looking at.
+Scope it just as deliberately. Never `git add -N .`: that marks every untracked
+file in the repo — scratch notes, local config, an un-ignored `.env` — as
+intent-to-add. They land in the diff, reviewers read code that is not part of
+the slice, and the marks outlive the run, so a later `git commit -a` picks them
+up. Listing before `mkdir` also keeps `.review-crew-run/` out of the list, so
+the persona briefs never reach the diff and no reviewer reads its own
+instructions as code under review.
+
+The list is saved to `.git/REVIEW_CREW_ITA` (inside `.git`, so it can never be
+committed) because step 7 needs it to undo the marks.
 
 Delete `.review-crew-run/` in step 7, before staging. The skill's promise is that
 nothing it writes into the working tree survives the run. The one exception is
@@ -251,7 +262,16 @@ resolve.
 
 **Local mode.** Remove `<repo>/.review-crew-run/` first — it is scaffolding,
 not work product, and it must not reach the staged diff. Then `git add` the
-changes. **Do not commit and never push.** Write the suggested commit message
+changes — by path, the slice's files only, never `git add -A` or `git add .`.
+Staging a new file replaces its intent-to-add mark, so on a normal run step 1
+leaves nothing behind. If the run stops before staging — it failed partway, or
+was aborted — undo the marks instead, so no file is left half-added:
+
+```bash
+xargs -0 -r git -C <repo> reset -q -- < <repo>/.git/REVIEW_CREW_ITA   # only when nothing was staged
+```
+
+Either way, remove the list: `rm -f <repo>/.git/REVIEW_CREW_ITA`. **Do not commit and never push.** Write the suggested commit message
 to `.git/REVIEW_CREW_MSG` so the user can `git commit -F .git/REVIEW_CREW_MSG`
 if they want it. Follow the repo's existing commit style — read `git log` and
 match it.
