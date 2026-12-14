@@ -1,7 +1,8 @@
 # review-crew
 
-A review gate for a slice of work: one general reviewer, six specialists, an
-intent advocate, and an adversarial verifier that kills the findings which do not
+A review gate for a slice of work: one general reviewer, the specialists the
+slice needs (chosen from six; `security` and `infra` by default), an intent
+advocate, and an adversarial verifier that kills the findings which do not
 survive contact with the actual code.
 
 ## Install
@@ -9,8 +10,10 @@ survive contact with the actual code.
 Claude Code: copy this folder to `~/.claude/skills/review-crew` (every project)
 or `<repo>/.claude/skills/review-crew` (that repo only). Cursor: same folder,
 `~/.cursor/skills/review-crew` or `<repo>/.cursor/skills/review-crew`. Nothing
-else to configure — the skill writes nothing into the repo it reviews, other
-than a worktree it removes itself (PR mode, below).
+else to configure. The skill leaves nothing in the working tree it reviews: its
+scratch folder and the PR-mode worktree are removed at the end. The only file it
+leaves is the suggested commit message in `.git/REVIEW_CREW_MSG` (local mode),
+which sits inside `.git` and is never committed.
 
 ## Use
 
@@ -63,6 +66,15 @@ output is trustworthy; the specialist sweep is broad and shallow.
 `quick` is for a small slice you mostly trust. `standard` is the default.
 `deep` is for anything customer-facing, security-relevant, or hard to reverse.
 `max` is for a migration you cannot roll back.
+
+## What does not count as a finding
+
+Reviewers are told to drop, and the verifier refutes: problems that were there
+before the change, anything a linter or typechecker would catch, code
+deliberately silenced with a stated reason, and style preferences with no
+project rule behind them. A finding that cites a project rule must quote it word
+for word and name its source, and a rule only binds files under the folder that
+holds it. In PR mode every finding links to the code at the full commit SHA.
 
 ## The crew
 

@@ -3,7 +3,7 @@ name: review-crew
 description: Run a panel of reviewers over a slice of work — a local diff or a GitHub PR by link — one general code reviewer, then a chosen subset of specialists (test, code, database, security, design/UI, infra) in parallel, then an intent advocate — adversarially verify every finding, fix what survives (local mode), and run the project's gates. Use when the user asks to "review this slice", "run the crew", "review before I commit", "review this PR", pastes a GitHub PR link, or runs /review-crew. Runs in parallel on Claude Code and sequentially on Cursor. Not a linter and not a bug hunt on its own; it is the gate a slice of work passes through before a human reads it.
 metadata:
   author: Nelson Boralli Neto
-  version: "1.0.0"
+  version: "1.1.0"
 ---
 
 # Review Crew
@@ -67,11 +67,11 @@ PR mode changes step 5 and step 7 — read those before running one. Remove the
 worktree in step 7, success or failure; it must not linger in
 `git worktree list`.
 
-**Depth.** `quick` is the right default for most slices: it batches
+**Depth.** Read from `$ARGUMENTS` (`--depth quick|standard|deep|max`), default
+`standard`. `quick` suits a small slice you mostly trust: it batches
 verification per persona instead of spawning one verifier per finding, which is
 where most of the agent count goes. Reserve `deep` for schema, auth or anything
-where being wrong is expensive to undo. Read from `$ARGUMENTS` (`--depth quick|standard|deep|max`), default
-`standard`:
+where being wrong is expensive to undo.
 
 | Depth | General | Specialists | Verify | Intent | Verification |
 |---|---|---|---|---|---|
@@ -120,13 +120,19 @@ part of the code under review — which is both noise and a way to confuse a
 reviewer about what it is looking at.
 
 Delete `.review-crew-run/` in step 7, before staging. The skill's promise is that
-nothing it writes into the target repo survives the run.
+nothing it writes into the working tree survives the run. The one exception is
+the suggested commit message in `.git/REVIEW_CREW_MSG` (step 7) — inside `.git`,
+so it can never be committed.
 
 Every reviewer sees the same thing, so assemble it once:
 
 - The diff for the resolved scope
 - The list of changed files with line counts
-- The project's conventions doc, if one exists
+- The project's rule files, each with its path: the root `CLAUDE.md`,
+  `AGENTS.md` or conventions doc, plus any `CLAUDE.md` / `AGENTS.md` in a folder
+  between the root and a changed file. A rule binds only files under the folder
+  that holds it — say so in the packet. AD rulings from the task's to-do file go
+  in too, with their ids, so a finding can quote one.
 - The stack facts a reviewer needs to be concrete rather than generic: language,
   test framework, DB and migration tool, frontend framework, deploy target
 - **The task the slice was meant to accomplish**, in the user's own words where
@@ -182,10 +188,15 @@ code, not the finding's description of it. It defaults to `refuted: true` when
 uncertain. At `max` depth, three verifiers vote and a finding survives on a
 majority.
 
-Verifiers kill three things reliably, and all three are common:
+Verifiers kill these reliably, and all of them are common:
 - Findings about code the reviewer misread
 - Findings that are true but already handled elsewhere in the file
 - Findings that restate a deliberate decision the code comments explain
+- Problems that were there before the change
+- Lint-, format- or type-level issues, which the gates own
+- Code deliberately silenced (a suppression with a stated reason)
+- A rule finding whose quote is not in the cited file, or whose rule file's
+  folder does not contain the changed file
 
 ### Step 4 — Adjudicate, and apply your own judgement
 
@@ -247,7 +258,12 @@ match it.
 
 **PR mode.** There is nothing to stage — step 5 skipped fixing on purpose.
 Instead, draft the review as a GitHub PR comment: adjudicated findings, ranked
-by severity, in the same voice you'd use reporting to a human. Write it
+by severity, in the same voice you'd use reporting to a human. Link every
+finding to the code at the PR head's **full** commit SHA with its line range —
+`https://github.com/<owner>/<repo>/blob/<full-sha>/<file>#L<line>-L<end_line>`
+(`git -C <repo> rev-parse HEAD`, never a short SHA or a branch name, so the link
+still points at the reviewed code after the branch moves). Quote the rule for
+any rule finding. Write it
 *outside* the worktree (which is about to be removed), e.g.
 `review-crew-pr-<num>.md` in the directory you started from, and hand back the
 exact command:

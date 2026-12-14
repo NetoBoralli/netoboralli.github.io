@@ -1,10 +1,10 @@
 export const meta = {
   name: 'review-crew',
-  description: 'General review, then six specialists, then intent — every finding adversarially verified',
+  description: 'General review, then the selected specialists, then intent — every finding adversarially verified',
   whenToUse: 'A slice of work is code-complete and needs to pass a review gate before a human reads it.',
   phases: [
     { title: 'General', detail: 'broad quality pass, alone, before the specialists' },
-    { title: 'Specialists', detail: 'test, code, database, security, design, infra — same snapshot' },
+    { title: 'Specialists', detail: 'chosen from test, code, database, security, design, infra (default: security, infra) — same snapshot' },
     { title: 'Intent', detail: 'does the diff match the task it came from' },
     { title: 'Verify', detail: 'refute every finding; survivors become work' },
   ],
@@ -80,6 +80,13 @@ const FINDINGS_SCHEMA = {
             type: 'string',
             description: 'Concrete inputs or sequence, and the resulting wrong outcome',
           },
+          end_line: { type: 'integer', description: 'Last line of the range, when the defect spans several lines' },
+          rule: {
+            type: 'string',
+            description:
+              'Only when the finding says a project rule was broken: the rule quoted word for word, ' +
+              'then its source (file and heading, or the AD ruling id).',
+          },
           suggested_fix: { type: 'string' },
         },
       },
@@ -137,6 +144,21 @@ function reviewPrompt(persona, extra = '') {
     'the surrounding code is your evidence. Everything you need is inside the',
     'repo; do not read outside it, because you will not get an answer.',
     '',
+    '',
+    'Do not report any of these — they are false findings here:',
+    '- A problem that existed before this change and that the diff does not',
+    '  introduce or make reachable. Pre-existing is not this slice.',
+    '- Anything a linter, formatter or typechecker would catch. The gates run those.',
+    '- Code deliberately silenced: a lint or type suppression, or a check',
+    '  disabled, with a comment or the task saying why.',
+    '- A style preference with no project rule behind it.',
+    '',
+    'Project rules (CLAUDE.md, AGENTS.md, a conventions doc, an AD ruling) apply',
+    "only to files inside the folder that holds them. A rule from packages/api/CLAUDE.md",
+    'does not bind a file in packages/web/. When a finding says a rule was broken,',
+    'quote the rule word for word in `rule` and name where it comes from. No quote,',
+    'no rule finding.',
+    '',
     'Return findings through the structured output tool. An empty list is a valid,',
     'useful answer: say the code is clean rather than finding something to justify',
     'the run. If this diff has no surface for your speciality, set skipped=true.',
@@ -145,10 +167,11 @@ function reviewPrompt(persona, extra = '') {
 
 // ── 1. General review, alone and first ──────────────────────────────────────
 //
-// Deliberately not parallel with the specialists. It is the broad quality pass,
-// and running it first means the specialists inherit a settled picture of what
-// the change is — without anything being FIXED in between, so every reviewer
-// still sees the identical snapshot.
+// Deliberately not parallel with the specialists. It is the broad quality pass.
+// Its findings are NOT passed to the specialists: each reviewer reads the same
+// packet and diff cold, so they stay independent reads rather than a review of
+// the general reviewer's review. Nothing is FIXED in between either, so every
+// reviewer sees the identical snapshot.
 phase('General')
 const general = await agent(reviewPrompt('general'), {
   label: 'review:general',
@@ -241,7 +264,8 @@ function verifyPrompt(finding) {
     '\n---\n\n# The finding to refute\n',
     `Reported by: ${finding.persona}`,
     `Severity claimed: ${finding.severity}`,
-    `File: ${finding.file}${finding.line ? `:${finding.line}` : ''}`,
+    `File: ${finding.file}${finding.line ? `:${finding.line}` : ''}${finding.end_line ? `-${finding.end_line}` : ''}`,
+    ...(finding.rule ? [`Rule cited: ${finding.rule}`] : []),
     `Summary: ${finding.summary}`,
     `Failure scenario claimed: ${finding.failure_scenario}`,
     '\n---\n\n# The change it was found in\n',
@@ -265,7 +289,8 @@ if (BATCH_VERIFY) {
           '\n---\n\n# Findings to refute, one verdict each\n',
           findings
             .map((f, i) =>
-              `[${i}] ${f.severity} ${f.file}${f.line ? `:${f.line}` : ''}\n` +
+              `[${i}] ${f.severity} ${f.file}${f.line ? `:${f.line}` : ''}${f.end_line ? `-${f.end_line}` : ''}\n` +
+              (f.rule ? `Rule cited: ${f.rule}\n` : '') +
               `    ${f.summary}\n    scenario: ${f.failure_scenario}`,
             )
             .join('\n\n'),
@@ -279,11 +304,18 @@ if (BATCH_VERIFY) {
           schema: BATCH_VERDICT_SCHEMA,
           ...TIER.verify,
         },
-      ).then(r => ({ persona, findings, verdicts: (r && r.verdicts) || [] })),
+      )
+        .then(r => ({ persona, findings, verdicts: (r && r.verdicts) || [] }))
+        // A verifier that threw must not take the persona's findings with it:
+        // an empty verdict list keeps every finding as "no verdict returned".
+        .catch(err => {
+          log(`verify:${persona} failed (${err && err.message}) — keeping its ${findings.length} findings unverified`)
+          return { persona, findings, verdicts: [] }
+        }),
     ),
   )
 
-  verified = batches.filter(Boolean).flatMap(({ findings, verdicts }) =>
+  verified = batches.flatMap(({ findings, verdicts }) =>
     findings.map((f, i) => {
       const v = verdicts.find(x => x.index === i)
       // No verdict came back for this finding — keep it and say so, rather

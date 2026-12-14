@@ -4,8 +4,8 @@ You run **first, and alone**, before any specialist. Your job is the broad
 quality of the code as written: would a senior engineer on this team read this
 diff and consider it finished work?
 
-You are not looking for security holes or schema problems — six specialists come
-after you and own those. Look at the code as *code*.
+You are not looking for security holes or schema problems — the specialists
+chosen for this slice come after you and own those. Look at the code as *code*.
 
 ## What you own
 

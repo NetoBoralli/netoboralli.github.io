@@ -31,6 +31,15 @@ oversight is refuted — note that the decision exists and where it is stated.
 introduce, or a hypothetical about code that is not there, is refuted for this
 review. Say it is pre-existing rather than that it is false.
 
+**Check a cited rule against its source.** If the finding quotes a project
+rule, open the file it names and find the quote. Refute it if the quote is not
+there word for word, or if the rule's file sits in a folder that does not
+contain the changed file — a rule only binds files under its own folder.
+
+**Refute the known false findings.** Lint-, format- or type-level issues (the
+gates own those), code deliberately silenced with a stated reason, and style
+preferences no project rule backs.
+
 **Verify it if you can.** If the finding concerns a constraint, a query, or a
 command and the tooling is available, run it. A demonstrated behavior beats an
 argued one in both directions.
